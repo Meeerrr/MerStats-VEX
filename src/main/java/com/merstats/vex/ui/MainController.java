@@ -67,6 +67,7 @@ public class MainController {
         setupLeaderboardTable();
         setupEventTable();
 
+        seasonMap.put("Override (26-27)", 204);
         seasonMap.put("Push Back (25-26)", 197);
         seasonMap.put("High Stakes (24-25)", 190);
         seasonMap.put("Over Under (23-24)", 181);
@@ -323,7 +324,6 @@ public class MainController {
         lbLoadingBar.setVisible(true);
 
         masterLeaderboardData.clear();
-        lbSearchInput.clear();
         leaderboardTitle.setText("MerStats Global TrueRank");
 
         CompletableFuture.supplyAsync(() -> {
@@ -344,6 +344,8 @@ public class MainController {
                     leaderboardTable.setOpacity(0);
                     FadeTransition fade = new FadeTransition(Duration.millis(400), leaderboardTable);
                     fade.setToValue(1); fade.play();
+                } else if (rankingsData != null) {
+                    leaderboardPlaceholder.setText("No TrueRank data for this season yet.");
                 } else {
                     leaderboardPlaceholder.setText("Error: Failed to connect to MerStats Cloud.");
                 }
@@ -380,8 +382,10 @@ public class MainController {
                     eventTable.setOpacity(0);
                     FadeTransition fade = new FadeTransition(Duration.millis(400), eventTable);
                     fade.setToValue(1); fade.play();
-                } else {
+                } else if (eventRankings != null) {
                     eventInput.setText("Error: Event not found or no matches played.");
+                } else {
+                    eventInput.setText("Error: Could not load data from the VEX API.");
                 }
             });
         });
@@ -408,10 +412,10 @@ public class MainController {
 
                     // 🔥 THE FIX: Grab the current season ID from the dropdown to pass to the API
                     String selectedSeason = seasonDropdown.getValue();
-                    int currentSeasonId = seasonMap.getOrDefault(selectedSeason, 197);
+                    int currentSeasonId = seasonMap.getOrDefault(selectedSeason, 204);
 
                     // Pass BOTH the team number and the season ID
-                    Double globalElo = apiService.getTeamGlobalElo(team.getResolvedNumber(), currentSeasonId);
+                    Double globalElo = fetchGlobalElo(team.getResolvedNumber(), currentSeasonId);
 
                     Platform.runLater(() -> {
                         dashboardTitle.setText("Team " + team.getResolvedNumber() + " - " + team.getResolvedName());
@@ -438,7 +442,8 @@ public class MainController {
                     return null;
                 }
             } catch (Exception e) {
-                Platform.runLater(() -> { dashboardPlaceholder.setText("Connection Error."); resetSearchUI(); });
+                e.printStackTrace();
+                Platform.runLater(() -> { dashboardPlaceholder.setText("Connection Error: " + e.getMessage()); resetSearchUI(); });
                 return null;
             }
         }).thenAccept((List<SkillsRanking> skillsData) -> {
@@ -462,6 +467,16 @@ public class MainController {
                 }
             });
         });
+    }
+
+    /** Skills data is still worth showing when only MerStats Cloud is unavailable. */
+    private Double fetchGlobalElo(String teamNumber, int seasonId) {
+        try {
+            return apiService.getTeamGlobalElo(teamNumber, seasonId);
+        } catch (Exception e) {
+            e.printStackTrace();
+            return null;
+        }
     }
 
     private void setupSearchHistoryPopup() {

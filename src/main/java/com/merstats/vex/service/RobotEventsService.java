@@ -1,7 +1,9 @@
 package com.merstats.vex.service;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.merstats.vex.model.*;
 
 import io.github.cdimascio.dotenv.Dotenv; // Added Dotenv import
@@ -13,8 +15,12 @@ import org.apache.commons.math3.linear.RealMatrix;
 import org.apache.commons.math3.linear.RealVector;
 import org.apache.commons.math3.linear.SingularValueDecomposition;
 
+import java.io.IOException;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.*;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.*;
 
 public class RobotEventsService {
@@ -44,65 +50,80 @@ public class RobotEventsService {
         System.out.println("==============================================\n");
     }
 
-    private final HttpClient client = HttpClient.newHttpClient();
+    private static final int SUPABASE_PAGE_SIZE = 1000;
+
+    private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
     private final ObjectMapper mapper = new ObjectMapper();
+    private final String apiUrl;
+    private final String supabaseUrl;
+
+    public RobotEventsService() {
+        this(BASE_URL, SUPABASE_URL);
+    }
+
+    // Lets tests point the service at a local server
+    RobotEventsService(String apiUrl, String supabaseUrl) {
+        this.apiUrl = apiUrl;
+        this.supabaseUrl = supabaseUrl;
+    }
+
+    // ==========================================
+    // HTTP HELPERS
+    // ==========================================
+
+    private static String encode(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8);
+    }
+
+    /** Sends the request, failing on any non-200 so errors are never mistaken for "no data". */
+    private String send(HttpRequest.Builder request) throws IOException, InterruptedException {
+        HttpRequest req = request.header("Accept", "application/json").timeout(Duration.ofSeconds(20)).GET().build();
+        HttpResponse<String> res = client.send(req, HttpResponse.BodyHandlers.ofString());
+        if (res.statusCode() != 200) {
+            throw new IOException("HTTP " + res.statusCode() + " from " + req.uri().getHost());
+        }
+        return res.body();
+    }
+
+    private String getFromApi(String path) throws IOException, InterruptedException {
+        return send(HttpRequest.newBuilder(URI.create(apiUrl + path)).header("Authorization", RE_API_KEY));
+    }
+
+    private JsonNode getFromSupabase(String path) throws IOException, InterruptedException {
+        return mapper.readTree(send(HttpRequest.newBuilder(URI.create(supabaseUrl + path))
+                .header("apikey", String.valueOf(SUPABASE_KEY))
+                .header("Authorization", "Bearer " + SUPABASE_KEY)));
+    }
+
+    /** Reads every page: the API returns at most 250 rows per request. */
+    private JsonNode getAllPages(String path) throws IOException, InterruptedException {
+        ArrayNode rows = mapper.createArrayNode();
+        int lastPage = 1;
+        for (int page = 1; page <= lastPage; page++) {
+            JsonNode body = mapper.readTree(getFromApi(path + "?per_page=250&page=" + page));
+            body.path("data").forEach(rows::add);
+            lastPage = body.path("meta").path("last_page").asInt(1);
+        }
+        return rows;
+    }
 
     // ==========================================
     // DASHBOARD & SKILLS FETCHING
     // ==========================================
 
     public VexTeam getTeamByNumber(String teamNumber) throws Exception {
-        HttpRequest req = HttpRequest.newBuilder()
-                .uri(URI.create(BASE_URL + "/teams?number%5B%5D=" + teamNumber))
-                .header("Authorization", RE_API_KEY)
-                .header("Accept", "application/json")
-                .GET().build();
-
-        HttpResponse<String> res = client.send(req, HttpResponse.BodyHandlers.ofString());
-
-        // 🚨 INJECT THIS LOGGING BLOCK 🚨
-        System.out.println("\n--- API NETWORK REQUEST ---");
-        System.out.println("Target URL: " + req.uri());
-        System.out.println("Status Code: " + res.statusCode());
-        System.out.println("Raw Body: " + res.body());
-        System.out.println("---------------------------\n");
-
-        if (res.statusCode() == 200) {
-            List<VexTeam> teams = mapper.readValue(res.body(), TeamResponse.class).getData();
-            if (teams != null && !teams.isEmpty()) return teams.get(0);
-        }
-        return null;
+        String body = getFromApi("/teams?number%5B%5D=" + encode(teamNumber));
+        List<VexTeam> teams = mapper.readValue(body, TeamResponse.class).getData();
+        return (teams != null && !teams.isEmpty()) ? teams.get(0) : null;
     }
 
     public List<SkillsRanking> getSkillsByTeamId(int teamId) throws Exception {
-        HttpRequest req = HttpRequest.newBuilder()
-                .uri(URI.create(BASE_URL + "/teams/" + teamId + "/skills?per_page=250"))
-                .header("Authorization", RE_API_KEY)
-                .header("Accept", "application/json")
-                .GET().build();
-
-        HttpResponse<String> res = client.send(req, HttpResponse.BodyHandlers.ofString());
-        if (res.statusCode() == 200) {
-            return mapper.readValue(res.body(), SkillsResponse.class).getData();
-        }
-        return null;
+        return mapper.convertValue(getAllPages("/teams/" + teamId + "/skills"), new TypeReference<List<SkillsRanking>>() {});
     }
 
     public Double getTeamGlobalElo(String teamNumber, int seasonId) throws Exception {
-        String url = SUPABASE_URL + "/rest/v1/global_truerank?select=elo_score&team_id=eq." + teamNumber + "&season_id=eq." + seasonId;
-        HttpRequest req = HttpRequest.newBuilder()
-                .uri(URI.create(url))
-                .header("apikey", SUPABASE_KEY)
-                .header("Authorization", "Bearer " + SUPABASE_KEY)
-                .header("Accept", "application/json")
-                .GET().build();
-
-        HttpResponse<String> res = client.send(req, HttpResponse.BodyHandlers.ofString());
-        if (res.statusCode() == 200) {
-            JsonNode arr = mapper.readTree(res.body());
-            if (arr.isArray() && arr.size() > 0) return arr.get(0).path("elo_score").asDouble();
-        }
-        return null;
+        JsonNode arr = getFromSupabase("/rest/v1/global_truerank?select=elo_score&team_id=eq." + encode(teamNumber) + "&season_id=eq." + seasonId);
+        return arr.isEmpty() ? null : arr.get(0).path("elo_score").asDouble();
     }
 
     // ==========================================
@@ -110,21 +131,15 @@ public class RobotEventsService {
     // ==========================================
 
     public List<SeasonRanking> getGlobalLeaderboard(int seasonId) throws Exception {
-        String url = SUPABASE_URL + "/rest/v1/global_truerank?select=team_id,elo_score,opr,wins,losses,ties,teams(team_name)&season_id=eq." + seasonId + "&order=elo_score.desc";
-        HttpRequest req = HttpRequest.newBuilder()
-                .uri(URI.create(url))
-                .header("apikey", SUPABASE_KEY)
-                .header("Authorization", "Bearer " + SUPABASE_KEY)
-                .header("Accept", "application/json")
-                .GET().build();
-
-        HttpResponse<String> res = client.send(req, HttpResponse.BodyHandlers.ofString());
-
-        if (res.statusCode() != 200) return null;
+        String url = "/rest/v1/global_truerank?select=team_id,elo_score,opr,wins,losses,ties,teams(team_name)&season_id=eq." + seasonId
+                + "&order=elo_score.desc,team_id.asc&limit=" + SUPABASE_PAGE_SIZE + "&offset=";
         List<SeasonRanking> lb = new ArrayList<>();
-        JsonNode arr = mapper.readTree(res.body());
 
-        if (arr.isArray()) {
+        // Supabase caps the rows per response, so keep asking until a page comes back empty
+        while (true) {
+            JsonNode arr = getFromSupabase(url + lb.size());
+            if (arr.isEmpty()) return lb;
+
             for (JsonNode row : arr) {
                 SeasonRanking team = new SeasonRanking();
                 team.setTeamNumber(row.path("team_id").asText());
@@ -137,24 +152,16 @@ public class RobotEventsService {
                 lb.add(team);
             }
         }
-        return lb;
     }
 
     // ==========================================
     // LOCAL EVENT TRUERANK & OPR ENGINE
     // ==========================================
 
+    /** Returns an empty list when the event does not exist or has no rankings yet. */
     public List<SeasonRanking> getEventTrueRank(String sku) throws Exception {
-        String eventUrl = BASE_URL + "/events?sku[]=" + sku;
-
-        HttpRequest evReq = HttpRequest.newBuilder()
-                .uri(URI.create(eventUrl))
-                .header("Authorization", RE_API_KEY)
-                .header("Accept", "application/json")
-                .GET().build();
-
-        JsonNode evData = mapper.readTree(client.send(evReq, HttpResponse.BodyHandlers.ofString()).body()).path("data");
-        if (evData.isEmpty()) return null;
+        JsonNode evData = mapper.readTree(getFromApi("/events?sku%5B%5D=" + encode(sku))).path("data");
+        if (evData.isEmpty()) return new ArrayList<>();
 
         int eventId = evData.get(0).path("id").asInt();
         List<SeasonRanking> eventRankings = new ArrayList<>();
@@ -162,13 +169,8 @@ public class RobotEventsService {
         for (JsonNode div : evData.get(0).path("divisions")) {
             int divId = div.path("id").asInt();
 
-            HttpRequest rankReq = HttpRequest.newBuilder()
-                    .uri(URI.create(BASE_URL + "/events/" + eventId + "/divisions/" + divId + "/rankings?per_page=250"))
-                    .header("Authorization", RE_API_KEY)
-                    .header("Accept", "application/json")
-                    .GET().build();
-
-            JsonNode rankData = mapper.readTree(client.send(rankReq, HttpResponse.BodyHandlers.ofString()).body()).path("data");
+            String divisionPath = "/events/" + eventId + "/divisions/" + divId;
+            JsonNode rankData = getAllPages(divisionPath + "/rankings");
 
             Map<String, SeasonRanking> teamMap = new HashMap<>();
             for (JsonNode r : rankData) {
@@ -184,13 +186,7 @@ public class RobotEventsService {
                 teamMap.put(team.getTeamNumber(), team);
             }
 
-            HttpRequest matchReq = HttpRequest.newBuilder()
-                    .uri(URI.create(BASE_URL + "/events/" + eventId + "/divisions/" + divId + "/matches?per_page=250"))
-                    .header("Authorization", RE_API_KEY)
-                    .header("Accept", "application/json")
-                    .GET().build();
-
-            JsonNode matchData = mapper.readTree(client.send(matchReq, HttpResponse.BodyHandlers.ofString()).body()).path("data");
+            JsonNode matchData = getAllPages(divisionPath + "/matches");
 
             // 2-Pass Local Simulation
             for (int pass = 0; pass < 2; pass++) {
