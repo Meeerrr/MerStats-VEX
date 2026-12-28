@@ -1,0 +1,23 @@
+name: VEX API Proxy Tests
+
+on:
+  push:
+    branches: [ "**" ]
+  pull_request:
+    branches: [ "main" ]
+
+jobs:
+  test-proxy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 📥 Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: 🟢 Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: 🧪 Run Proxy Tests
+        run: node --test supabase/functions/vex-api/handler.test.ts

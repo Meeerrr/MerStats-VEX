@@ -78,6 +78,15 @@ Copy `.env.example` to `.env` in the project root and fill in your own keys. `.e
 
 VEX event data comes from `https://events.vex.com/api/v2` ([documentation](https://events.vex.com/api/v2), [request a token](https://events.vex.com/api/v2/accessRequest/create)). The old `robotevents.com/api/v2` address no longer works.
 
+### VEX API proxy
+The desktop app must never be distributed with `ROBOT_EVENTS_KEY`. Without it, the app sends its VEX requests to the Supabase function in `supabase/functions/vex-api`, which adds the key on the server. A release only needs `SUPABASE_URL` and the *publishable* `SUPABASE_KEY`.
+
+To deploy it, add `ROBOT_EVENTS_KEY` under **Edge Functions > Secrets** in the Supabase dashboard, then run:
+```
+npx supabase login
+npx supabase functions deploy vex-api --use-api --project-ref <your-project-ref>
+```
+
 ### Run the desktop client
 ```
 mvn compile javafx:run
@@ -95,5 +104,6 @@ python findseasons.py 2026-2027   # look up season IDs
 ### Run the tests
 ```
 mvn test
+node --test supabase/functions/vex-api/handler.test.ts   # needs Node 24+
 cd backendpy && python -m pytest
 ```

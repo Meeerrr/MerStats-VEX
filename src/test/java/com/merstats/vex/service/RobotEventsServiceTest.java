@@ -2,6 +2,7 @@ package com.merstats.vex.service;
 
 import com.merstats.vex.model.SeasonRanking;
 import com.merstats.vex.model.SkillsRanking;
+import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -23,7 +24,9 @@ import static org.junit.jupiter.api.Assertions.*;
 public class RobotEventsServiceTest {
 
     private HttpServer server;
+    private String url;
     private RobotEventsService service;
+    private HttpExchange lastRequest;
     private int status = 200;
     private Function<URI, String> responder = uri -> "{\"data\":[]}";
 
@@ -31,14 +34,15 @@ public class RobotEventsServiceTest {
     public void startServer() throws IOException {
         server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         server.createContext("/", exchange -> {
+            lastRequest = exchange;
             byte[] body = responder.apply(exchange.getRequestURI()).getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(status, body.length);
             exchange.getResponseBody().write(body);
             exchange.close();
         });
         server.start();
-        String url = "http://" + server.getAddress().getAddress().getHostAddress() + ":" + server.getAddress().getPort();
-        service = new RobotEventsService(url, url);
+        url = "http://" + server.getAddress().getAddress().getHostAddress() + ":" + server.getAddress().getPort();
+        service = new RobotEventsService("vex-key", url, url, "publishable");
     }
 
     @AfterEach
@@ -106,6 +110,25 @@ public class RobotEventsServiceTest {
     @Test
     public void unknownOrOddlyTypedTeamIsSimplyNotFound() throws Exception {
         assertNull(service.getTeamByNumber("229 V&x"));
+    }
+
+    @Test
+    public void withoutVexKeyRequestsGoThroughTheProxy() throws Exception {
+        for (String missingKey : new String[]{null, ""}) {
+            new RobotEventsService(missingKey, "http://unused.invalid", url, "publishable").getTeamByNumber("229V");
+
+            assertEquals("/functions/v1/vex-api/teams", lastRequest.getRequestURI().getPath());
+            assertEquals("publishable", lastRequest.getRequestHeaders().getFirst("apikey"));
+            assertNull(lastRequest.getRequestHeaders().getFirst("Authorization"));
+        }
+    }
+
+    @Test
+    public void withVexKeyRequestsGoDirectlyToVex() throws Exception {
+        service.getTeamByNumber("229V");
+
+        assertEquals("/teams", lastRequest.getRequestURI().getPath());
+        assertEquals("Bearer vex-key", lastRequest.getRequestHeaders().getFirst("Authorization"));
     }
 
     @Test

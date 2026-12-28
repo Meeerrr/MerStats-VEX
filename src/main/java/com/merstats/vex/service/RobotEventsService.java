@@ -33,7 +33,9 @@ public class RobotEventsService {
     private static final Dotenv dotenv = Dotenv.configure().ignoreIfMissing().load();
 
     // Dynamically pull from .env and format correctly
-    private static final String RE_API_KEY = "Bearer " + dotenv.get("ROBOT_EVENTS_KEY");
+    // Only developers set this. Never ship it with the app: without it, requests go
+    // through the vex-api proxy (supabase/functions/vex-api), which holds the key.
+    private static final String ROBOT_EVENTS_KEY = dotenv.get("ROBOT_EVENTS_KEY");
     private static final String SUPABASE_URL = dotenv.get("SUPABASE_URL");
     private static final String SUPABASE_KEY = dotenv.get("SUPABASE_KEY");
 
@@ -45,8 +47,7 @@ public class RobotEventsService {
         System.out.println("==============================================");
         System.out.println(" -> Supabase URL Loaded: " + (SUPABASE_URL != null ? SUPABASE_URL : "❌ NULL (Check .env location)"));
         System.out.println(" -> Supabase Key Loaded: " + (SUPABASE_KEY != null ? "✅ YES (Hidden for security)" : "❌ NULL"));
-        System.out.println(" -> RobotEvents Key Loaded: " + (dotenv.get("ROBOT_EVENTS_KEY") != null ? "✅ YES (Hidden for security)" : "❌ NULL"));
-        System.out.println(" -> Formatted RE_API_KEY starts with 'Bearer ': " + (RE_API_KEY.startsWith("Bearer null") ? "❌ NO (It says Bearer null)" : "✅ YES"));
+        System.out.println(" -> VEX API access: " + (hasText(ROBOT_EVENTS_KEY) ? "direct, with ROBOT_EVENTS_KEY" : "through the MerStats proxy"));
         System.out.println("==============================================\n");
     }
 
@@ -54,17 +55,25 @@ public class RobotEventsService {
 
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
     private final ObjectMapper mapper = new ObjectMapper();
+    private final String vexKey;
     private final String apiUrl;
     private final String supabaseUrl;
+    private final String supabaseKey;
 
     public RobotEventsService() {
-        this(BASE_URL, SUPABASE_URL);
+        this(ROBOT_EVENTS_KEY, BASE_URL, SUPABASE_URL, SUPABASE_KEY);
     }
 
     // Lets tests point the service at a local server
-    RobotEventsService(String apiUrl, String supabaseUrl) {
-        this.apiUrl = apiUrl;
+    RobotEventsService(String vexKey, String vexUrl, String supabaseUrl, String supabaseKey) {
+        this.vexKey = vexKey;
+        this.apiUrl = hasText(vexKey) ? vexUrl : supabaseUrl + "/functions/v1/vex-api";
         this.supabaseUrl = supabaseUrl;
+        this.supabaseKey = String.valueOf(supabaseKey);
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.isBlank();
     }
 
     // ==========================================
@@ -86,13 +95,16 @@ public class RobotEventsService {
     }
 
     private String getFromApi(String path) throws IOException, InterruptedException {
-        return send(HttpRequest.newBuilder(URI.create(apiUrl + path)).header("Authorization", RE_API_KEY));
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(apiUrl + path));
+        return send(hasText(vexKey)
+                ? request.header("Authorization", "Bearer " + vexKey)
+                : request.header("apikey", supabaseKey));
     }
 
     private JsonNode getFromSupabase(String path) throws IOException, InterruptedException {
         return mapper.readTree(send(HttpRequest.newBuilder(URI.create(supabaseUrl + path))
-                .header("apikey", String.valueOf(SUPABASE_KEY))
-                .header("Authorization", "Bearer " + SUPABASE_KEY)));
+                .header("apikey", supabaseKey)
+                .header("Authorization", "Bearer " + supabaseKey)));
     }
 
     /** Reads every page: the API returns at most 250 rows per request. */

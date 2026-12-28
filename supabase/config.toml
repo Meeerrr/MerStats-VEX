@@ -1,0 +1,6 @@
+project_id = "merstats-vex"
+
+[functions.vex-api]
+# The desktop app only has a publishable key, which is not a JWT.
+# The function is public, read-only and limited to the endpoints the app needs.
+verify_jwt = false
