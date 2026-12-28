@@ -7,11 +7,8 @@ def calculate_truerank(teams, matches):
     """
     print("      -> Initializing TrueRank Math Engine...")
 
-    # 1. Initialize the global roster with new Rolling OPR tracking stats
-    team_data = {}
-    for t in teams:
-        team_name = t["name"]
-        team_data[team_name] = {
+    def new_team():
+        return {
             "elo": 1500.0,
             "wins": 0,
             "losses": 0,
@@ -19,6 +16,9 @@ def calculate_truerank(teams, matches):
             "total_points": 0,       # Tracks raw points scored chronologically
             "offensive_matches": 0   # Tracks matches played for the OPR average
         }
+
+    # 1. Initialize the global roster with new Rolling OPR tracking stats
+    team_data = {t["name"]: new_team() for t in teams}
 
     base_k = 32.0
 
@@ -29,11 +29,19 @@ def calculate_truerank(teams, matches):
         red_score = red_alliance["score"]
         blue_score = blue_alliance["score"]
 
+        # A 0-0 score means the match has not been played; it is not a tie
+        if red_score == 0 and blue_score == 0:
+            continue
+
         red_teams = [t["team"]["name"] for t in red_alliance["teams"]]
         blue_teams = [t["team"]["name"] for t in blue_alliance["teams"]]
 
         if not red_teams or not blue_teams:
             continue
+
+        # A team can play without being listed in the division rankings
+        for t in red_teams + blue_teams:
+            team_data.setdefault(t, new_team())
 
         # Calculate Alliance Averages
         red_avg_elo = sum([team_data[t]["elo"] for t in red_teams]) / len(red_teams)
@@ -106,7 +114,7 @@ def calculate_truerank(teams, matches):
             reward_mult = 1.0
             penalty_mult = 1.0
 
-            # ---------------------------------------------------------
+        # ---------------------------------------------------------
         # COMBINE ALL THE MATH
         # Notice we multiply the OPR synergy in here!
         # ---------------------------------------------------------

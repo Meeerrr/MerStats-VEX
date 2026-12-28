@@ -91,3 +91,18 @@ def test_worlds_shield_asymmetric_multiplier():
     # Because of the Worlds Shield, the winners get double, and the losers get half.
     # They should no longer be symmetrical!
     assert red_elo_gained > blue_elo_lost, "The Worlds Shield failed to protect the losing team."
+
+def make_match(red_score, blue_score, blue_team="99999A"):
+    return {"level": "Local", "alliances": [
+        {"color": "red", "score": red_score, "teams": [{"team": {"name": "11017Y"}}]},
+        {"color": "blue", "score": blue_score, "teams": [{"team": {"name": blue_team}}]}
+    ]}
+
+def test_unplayed_match_is_not_a_tie():
+    assert calculate_truerank(get_base_teams(), [make_match(0, 0)]) == []
+
+def test_team_missing_from_roster_is_rated():
+    leaderboard = calculate_truerank(get_base_teams(), [make_match(10, 20, blue_team="1234Z")])
+    unlisted = next(t for t in leaderboard if t["team_id"] == "1234Z")
+    assert unlisted["wins"] == 1
+    assert unlisted["elo_score"] > 1500.0

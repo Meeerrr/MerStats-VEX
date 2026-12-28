@@ -1,20 +1,13 @@
-import requests
-import os
-from dotenv import load_dotenv
+"""Lists season IDs. Usage: python findseasons.py [text to search for, e.g. "2026-2027"]"""
+import sys
 
-load_dotenv()
-headers = {
-    "Authorization": f"Bearer {os.environ.get('ROBOT_EVENTS_KEY')}",
-    "Accept": "application/json"
-}
+from robotevents_client import fetch_all_pages
 
-# Fetch the master list of seasons from RobotEvents
-res = requests.get("https://www.robotevents.com/api/v2/seasons?per_page=250", headers=headers).json()
-
-print("🔍 Searching RobotEvents for Push Back Season IDs...\n")
-for season in res.get('data', []):
-    name = season.get('name', '')
-    # Filter for the current active season
-    if "Over Under" in name or "2023-2024" in name:
-        program = season.get('program', {}).get('code', 'Unknown')
-        print(f"🏆 Program: {program} | Season: {name} | ---> ID: {season['id']}")
+if __name__ == "__main__":
+    search = " ".join(sys.argv[1:]).lower()
+    print("🔍 Fetching season IDs from RobotEvents...\n")
+    for season in fetch_all_pages("/seasons"):
+        name = season.get("name", "")
+        if search in name.lower():
+            program = (season.get("program") or {}).get("code", "Unknown")
+            print(f"🏆 Program: {program} | Season: {name} | ---> ID: {season['id']}")

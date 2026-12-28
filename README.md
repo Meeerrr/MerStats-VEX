@@ -72,3 +72,28 @@ If you wish to clone this repository, run the Python backend, or contribute to t
 * **Java Development Kit (JDK) 17+**
 * **Apache Maven**
 * **Python 3.10+** (For the backend ETL pipeline)
+
+### Environment variables
+Copy `.env.example` to `.env` in the project root and fill in your own keys. `.env` is ignored by Git: never commit it.
+
+VEX event data comes from `https://events.vex.com/api/v2` ([documentation](https://events.vex.com/api/v2), [request a token](https://events.vex.com/api/v2/accessRequest/create)). The old `robotevents.com/api/v2` address no longer works.
+
+### Run the desktop client
+```
+mvn compile javafx:run
+```
+
+### Run the backend pipeline
+```
+pip install requests python-dotenv pytest
+cd backendpy
+python raw_data_builder.py        # update active seasons, download missing archived ones
+python raw_data_builder.py 197    # force one season
+python findseasons.py 2026-2027   # look up season IDs
+```
+
+### Run the tests
+```
+mvn test
+cd backendpy && python -m pytest
+```

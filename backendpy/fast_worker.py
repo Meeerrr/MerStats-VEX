@@ -1,5 +1,6 @@
 import requests
 import os
+import sys
 import time
 from dotenv import load_dotenv
 from engine import calculate_truerank
@@ -38,7 +39,10 @@ def inflate_match(micro_match):
     }
 
 def fetch_db_matches(season_id):
-    """Pulls matches from Supabase using strict URL pagination to prevent timeouts"""
+    """
+    Pulls matches from Supabase using strict URL pagination to prevent timeouts.
+    Raises if any page fails: a partial season would overwrite good ratings with wrong ones.
+    """
     matches = []
     offset = 0
     limit = 500
@@ -49,30 +53,16 @@ def fetch_db_matches(season_id):
         # Strict pagination using URL parameters
         url = f"{SUPABASE_URL}/rest/v1/raw_matches?season_id=eq.{season_id}&select=match_data&order=id.asc&limit={limit}&offset={offset}"
 
-        try:
-            # Added a 20-second timeout so it never hangs indefinitely
-            res = requests.get(url, headers=supabase_headers, timeout=20)
+        # Added a 20-second timeout so it never hangs indefinitely
+        res = requests.get(url, headers=supabase_headers, timeout=20)
+        res.raise_for_status()
+        data = res.json()
 
-            if res.status_code != 200:
-                print(f"\n❌ Database Error: {res.text}")
-                break
+        matches.extend([row["match_data"] for row in data])
+        offset += limit
 
-            data = res.json()
-            if not data:
-                break # No more rows returned
-
-            matches.extend([row["match_data"] for row in data])
-            offset += limit
-
-            # If we received less than the limit, we hit the end of the table
-            if len(data) < limit:
-                break
-
-        except requests.exceptions.Timeout:
-            print("\n❌ Error: Supabase connection timed out. Ensure your SQL Index is created!")
-            break
-        except Exception as e:
-            print(f"\n❌ Unexpected Error: {e}")
+        # If we received less than the limit, we hit the end of the table
+        if len(data) < limit:
             break
 
     print(f"✅ Downloaded {len(matches)} matches.")
@@ -81,15 +71,23 @@ def fetch_db_matches(season_id):
 
 # 🔥 The Lightning Compute Engine
 def run_fast_compute(seasons_to_process):
+    """Recalculates each season and returns the IDs of those that failed."""
     print("\n🚀 Starting Lightning Compute Engine...")
     start_time = time.time()
+    failed_seasons = []
 
     for season_id in seasons_to_process:
         print(f"\n==================================================")
         print(f"⚡ RECALCULATING SEASON: {season_id}")
         print(f"==================================================")
 
-        micro_matches = fetch_db_matches(season_id)
+        try:
+            micro_matches = fetch_db_matches(season_id)
+        except requests.exceptions.RequestException as e:
+            print(f"\n❌ Could not read all matches, keeping the existing leaderboard: {e}")
+            failed_seasons.append(season_id)
+            continue
+
         if not micro_matches:
             print("⚠️ No matches found for this season. Skipping.")
             continue
@@ -109,6 +107,7 @@ def run_fast_compute(seasons_to_process):
         # 2. Sync Roster with Supabase
         print("🛡️ Verifying Team Roster in Database (Fixing Foreign Keys)...")
         team_payload = [{"id": t, "team_name": "Unknown"} for t in unique_teams]
+        season_ok = True
         team_headers = {**supabase_headers, "Prefer": "resolution=ignore-duplicates"}
 
         for i in range(0, len(team_payload), 1000):
@@ -117,8 +116,10 @@ def run_fast_compute(seasons_to_process):
                 res = requests.post(f"{SUPABASE_URL}/rest/v1/teams?on_conflict=id", json=batch, headers=team_headers, timeout=15)
                 if res.status_code not in [200, 201]:
                     print(f"   ❌ CRITICAL ROSTER ERROR: {res.text}")
+                    season_ok = False
             except Exception as e:
                 print(f"   ❌ Network error syncing roster: {e}")
+                season_ok = False
 
         # 3. Math Engine Execution
         print("🧠 Crunching TrueRank and OPR matrices...")
@@ -140,14 +141,22 @@ def run_fast_compute(seasons_to_process):
                     print(f"   ✅ Upserted batch {i} to {i + len(batch)}")
                 else:
                     print(f"   ❌ Upload Error: {res.text}")
+                    season_ok = False
             except Exception as e:
                 print(f"   ❌ Network error uploading ranks: {e}")
+                season_ok = False
+
+        if not season_ok:
+            failed_seasons.append(season_id)
 
     total_time = round(time.time() - start_time, 2)
     print(f"\n🏁 ENGINE COMPLETED in {total_time} seconds!")
+    if failed_seasons:
+        print(f"❌ Seasons with errors: {failed_seasons}")
+    return failed_seasons
 
 
 if __name__ == "__main__":
     # If you run fast_worker.py manually, it defaults to calculating everything.
-    TARGET_SEASONS = [181, 190, 197, 240, 173, 154, 139, 130, 125, 119, 115, 110, 102, 92, 85, 73]
-    run_fast_compute(TARGET_SEASONS)
+    TARGET_SEASONS = [204, 181, 190, 197, 240, 173, 154, 139, 130, 125, 119, 115, 110, 102, 92, 85, 73]
+    sys.exit(1 if run_fast_compute(TARGET_SEASONS) else 0)
