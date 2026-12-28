@@ -85,8 +85,8 @@ mvn compile javafx:run
 
 ### Run the backend pipeline
 ```
-pip install requests python-dotenv pytest
 cd backendpy
+pip install pytest -r requirements.txt
 python raw_data_builder.py        # update active seasons, download missing archived ones
 python raw_data_builder.py 197    # force one season
 python findseasons.py 2026-2027   # look up season IDs

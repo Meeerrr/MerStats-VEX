@@ -1,5 +1,7 @@
 import math
 
+from opr import calculate_opr
+
 def calculate_truerank(teams, matches):
     """
     The Core Math Engine (Single-Pass Chronological).
@@ -21,6 +23,7 @@ def calculate_truerank(teams, matches):
     team_data = {t["name"]: new_team() for t in teams}
 
     base_k = 32.0
+    alliance_scores = []  # Every (teams, score) of the season, for the global OPR
 
     for match in matches:
         red_alliance = match["alliances"][0] if match["alliances"][0]["color"] == "red" else match["alliances"][1]
@@ -42,6 +45,9 @@ def calculate_truerank(teams, matches):
         # A team can play without being listed in the division rankings
         for t in red_teams + blue_teams:
             team_data.setdefault(t, new_team())
+
+        alliance_scores.append((red_teams, red_score))
+        alliance_scores.append((blue_teams, blue_score))
 
         # Calculate Alliance Averages
         red_avg_elo = sum([team_data[t]["elo"] for t in red_teams]) / len(red_teams)
@@ -135,6 +141,9 @@ def calculate_truerank(teams, matches):
             team_data[t]["total_points"] += blue_score
             team_data[t]["offensive_matches"] += 1
 
+    print("      -> Solving season-wide OPR...")
+    opr = calculate_opr(alliance_scores)
+
     # Package the final data for Supabase
     print("      -> Math complete. Packaging leaderboards...")
     final_leaderboard = []
@@ -145,6 +154,7 @@ def calculate_truerank(teams, matches):
             final_leaderboard.append({
                 "team_id": team_name,
                 "elo_score": round(stats["elo"], 2),
+                "opr": round(opr[team_name], 2),
                 "wins": stats["wins"],
                 "losses": stats["losses"],
                 "ties": stats["ties"]
